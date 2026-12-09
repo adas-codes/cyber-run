@@ -43,13 +43,103 @@ const directionalLight = new THREE.DirectionalLight(0xffffff, 2.5);
 directionalLight.position.set(5, 10, 7);
 scene.add(directionalLight);
 
-// --- Player placeholder --------------------------------------------------
-// Stays near the origin; the world moves toward the camera instead.
-const playerGeometry = new THREE.BoxGeometry(0.6, 1.5, 0.6);
-const playerMaterial = new THREE.MeshStandardMaterial({ color: 0x00e5cc });
-const player = new THREE.Mesh(playerGeometry, playerMaterial);
-player.position.set(0, 0.75, 0);
-scene.add(player);
+// --- Player bike ---------------------------------------------------------
+// Primitive-only, so the bike needs no external asset. The camera looks at the
+// origin, so the bike sits there with its local origin on the road surface.
+const playerPosition = new THREE.Vector3(0, 0, 0);
+
+function createBike() {
+  const bike = new THREE.Group();
+
+  const ceramic = new THREE.MeshStandardMaterial({
+    color: 0xfff4e6,
+    roughness: 0.35,
+    metalness: 0.1,
+    side: THREE.DoubleSide,
+  });
+  const teal = new THREE.MeshStandardMaterial({
+    color: 0x2ee6d6,
+    emissive: 0x1a8f88,
+    roughness: 0.4,
+    metalness: 0.3,
+  });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 0.6 });
+
+  // Octagonal prism instead of a box: chamfered edges, rear wider than front.
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.17, 2, 8), ceramic);
+  body.geometry.rotateX(Math.PI / 2);
+  body.geometry.scale(1, 0.78, 1);
+  body.position.y = 0.45;
+  bike.add(body);
+
+  // Half-cylinder arch over the rear wheel area, axis across the bike.
+  const fender = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.3, 0.3, 0.5, 12, 1, true, 0, Math.PI),
+    ceramic
+  );
+  fender.geometry.rotateZ(Math.PI / 2);
+  fender.geometry.scale(1, 1, 1.6);
+  fender.position.set(0, 0.42, 0.6);
+  bike.add(fender);
+
+  const fairing = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.07, 0.55, 6), teal);
+  fairing.geometry.rotateX(Math.PI / 2);
+  fairing.geometry.scale(1.4, 0.9, 1);
+  fairing.position.set(0, 0.5, -0.85);
+  fairing.rotation.x = -0.35;
+  bike.add(fairing);
+
+  const bars = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.62, 6), dark);
+  bars.geometry.rotateZ(Math.PI / 2);
+  bars.position.set(0, 0.78, -0.55);
+  bike.add(bars);
+
+  const underglow = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.55, 2),
+    new THREE.MeshBasicMaterial({
+      color: 0x2ee6d6,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  underglow.geometry.rotateX(-Math.PI / 2);
+  underglow.position.y = 0.02;
+  bike.add(underglow);
+
+  // Gradient canvas: opaque at the bike, transparent at the trailing end.
+  const canvas = document.createElement('canvas');
+  canvas.width = 4;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createLinearGradient(0, 0, 0, 64);
+  gradient.addColorStop(0, 'rgba(255,255,255,0.9)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 4, 64);
+
+  const trail = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.9, 8),
+    new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(canvas),
+      color: 0x2ee6d6,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  trail.geometry.rotateX(-Math.PI / 2);
+  trail.position.set(0, 0.015, 5);
+  bike.add(trail);
+
+  console.log('procedural bike built');
+  return bike;
+}
+
+const bike = createBike();
+bike.position.copy(playerPosition);
+scene.add(bike);
 
 // --- World --------------------------------------------------------------
 // One group holds all recycled district chunks; moving it simulates travel.
