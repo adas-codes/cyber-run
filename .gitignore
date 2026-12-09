@@ -1,0 +1,19 @@
+node_modules
+dist
+*.local
+.env
+.env.*
+!.env.example
+
+# Agent tooling — not part of the app
+.agents/
+AGENTS.md
+CLAUDE.md
+.claude/
+.cursor/
+.cursorrules
+.codex/
+.gemini/
+.windsurf/
+.continue/
+.aider*

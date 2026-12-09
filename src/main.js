@@ -1,0 +1,278 @@
+import * as THREE from 'three';
+import { generateTower, mergeCityGroup } from './city.js';
+import { createComposer } from './postprocessing.js';
+import {
+  CITY_SEED,
+  DISTRICT_CONTENT_HALF_LENGTH,
+  createChunkVariants,
+  mulberry32,
+  shuffled,
+} from './chunkFactory.js';
+
+const app = document.querySelector('#app');
+
+// --- Scene -------------------------------------------------------------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0d12);
+
+// Camera sits above and back, aimed at the origin.
+const CAMERA_Z = 12;
+
+const camera = new THREE.PerspectiveCamera(
+  50,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  1000
+);
+camera.position.set(0, 5, CAMERA_Z);
+camera.lookAt(0, 0, 0);
+
+// --- Renderer ----------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+app.appendChild(renderer.domElement);
+
+const composer = createComposer(renderer, scene, camera);
+
+// --- Lights ------------------------------------------------------------
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+scene.add(ambientLight);
+
+const directionalLight = new THREE.DirectionalLight(0xffffff, 2.5);
+directionalLight.position.set(5, 10, 7);
+scene.add(directionalLight);
+
+// --- Player placeholder --------------------------------------------------
+// Stays near the origin; the world moves toward the camera instead.
+const playerGeometry = new THREE.BoxGeometry(0.6, 1.5, 0.6);
+const playerMaterial = new THREE.MeshStandardMaterial({ color: 0x00e5cc });
+const player = new THREE.Mesh(playerGeometry, playerMaterial);
+player.position.set(0, 0.75, 0);
+scene.add(player);
+
+// --- World --------------------------------------------------------------
+// One group holds all recycled district chunks; moving it simulates travel.
+const world = new THREE.Group();
+scene.add(world);
+
+const CHUNK_LENGTH = 60;
+const CHUNK_COUNT = 7;
+// Derived from the pool size so adding a slot can never desync the spacing.
+const RECYCLE_DISTANCE = CHUNK_COUNT * CHUNK_LENGTH; // 420
+
+// How far a district's geometry reaches past its centre toward -z: the road
+// slab, or the towers that hang off its trailing edge. The factory guarantees
+// no generated footprint reaches further, so the value is unchanged.
+const CHUNK_CONTENT_HALF_LENGTH =
+  Math.max(CHUNK_LENGTH / 2, DISTRICT_CONTENT_HALF_LENGTH) + 1; // 53
+
+// A chunk may only be recycled once all of its geometry is behind the camera.
+// Testing the chunk centre against a small fixed z teleports a road slab and
+// towers that are still on screen — the whole foreground vanishes and the city
+// reads as snapping back to the start.
+const CHUNK_RECYCLE_Z = CAMERA_Z + CHUNK_CONTENT_HALF_LENGTH;
+
+// Exactly 8 pre-built district variants. The pool slots only ever re-parent
+// these groups; no geometry is created while the game is running.
+const rng = mulberry32(CITY_SEED);
+const chunkVariants = createChunkVariants({ chunkLength: CHUNK_LENGTH, rng });
+const variantOrder = shuffled(chunkVariants, rng);
+
+// The 7 slots are plain containers; their only child is the current variant.
+const chunks = [];
+for (let i = 0; i < CHUNK_COUNT; i++) {
+  const slot = new THREE.Group();
+  slot.position.set(0, 0, -i * CHUNK_LENGTH);
+  slot.add(chunkVariants[i]);
+  world.add(slot);
+  chunks.push(slot);
+}
+
+// Walk the shuffled order until a variant that no slot is holding turns up.
+// With 8 variants in 7 slots exactly one is always free, so this always hits.
+let variantCursor = 0;
+
+function nextFreeVariant() {
+  for (let i = 0; i < variantOrder.length; i++) {
+    const index = (variantCursor + i) % variantOrder.length;
+    const candidate = variantOrder[index];
+
+    if (!chunks.some((slot) => slot.children.includes(candidate))) {
+      variantCursor = (index + 1) % variantOrder.length;
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+// --- Parallax backgrounds ----------------------------------------------
+const PARALLAX_SPACING = 60;
+const PARALLAX_COUNT = 6;
+const PARALLAX_PERIOD = PARALLAX_SPACING * PARALLAX_COUNT; // 360
+
+function createParallaxLayer({ factor, xBase, xJitter, minHeight, maxHeight }) {
+  const group = new THREE.Group();
+  const towers = [];
+
+  for (let i = 0; i < PARALLAX_COUNT; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const height = minHeight + ((i * 37) % (maxHeight - minHeight));
+    const width = 6 + ((i * 11) % 5);
+    const depth = 6 + ((i * 7) % 6);
+
+    // Merged at setup so each background tower costs three draw calls.
+    const tower = mergeCityGroup(generateTower({ height, width, depth }));
+    tower.position.set(
+      side * (xBase + (i % 3) * xJitter),
+      0,
+      -i * PARALLAX_SPACING
+    );
+    // Used to recycle only once the tower is fully behind the camera.
+    tower.userData.halfDepth = depth / 2;
+
+    group.add(tower);
+    towers.push(tower);
+  }
+
+  scene.add(group);
+  return { group, factor, towers };
+}
+
+const nearBG = createParallaxLayer({
+  factor: 1,
+  xBase: 24,
+  xJitter: 3,
+  minHeight: 18,
+  maxHeight: 40,
+});
+
+const midBG = createParallaxLayer({
+  factor: 0.5,
+  xBase: 44,
+  xJitter: 6,
+  minHeight: 30,
+  maxHeight: 65,
+});
+
+const farBG = createParallaxLayer({
+  factor: 0.15,
+  xBase: 70,
+  xJitter: 10,
+  minHeight: 45,
+  maxHeight: 95,
+});
+
+const parallaxLayers = [nearBG, midBG, farBG];
+
+// --- Warm-up ------------------------------------------------------------
+// Every district and background tower is pre-built, but three uploads a
+// geometry the first time it is actually drawn. Rendering the whole city once
+// from far away uploads all of them now, so renderer.info.memory.geometries
+// stays flat instead of creeping up as later variants scroll into view.
+function warmUpRenderer() {
+  // The spare variant (one more than there are slots) is detached; show it
+  // for this single frame so its geometry is uploaded too.
+  const spareVariant = chunkVariants[CHUNK_COUNT];
+  world.add(spareVariant);
+
+  const warmCamera = new THREE.PerspectiveCamera(120, 1, 0.1, 4000);
+  warmCamera.position.set(0, 200, 400);
+  warmCamera.lookAt(0, 0, -200);
+
+  // Render through the composer: raw renderer.render() would bypass the chain.
+  const renderPass = composer.passes[0];
+  renderPass.camera = warmCamera;
+  composer.render();
+  renderPass.camera = camera;
+
+  world.remove(spareVariant);
+}
+
+warmUpRenderer();
+
+// --- Resize ------------------------------------------------------------
+function onResize() {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(width, height);
+  composer.setSize(width, height);
+}
+
+window.addEventListener('resize', onResize);
+
+// --- Animation loop ----------------------------------------------------
+const clock = new THREE.Clock();
+const speed = 6;
+let score = 0;
+let statsTimer = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const delta = clock.getDelta();
+
+  // Move the world toward the camera at full speed.
+  world.position.z += speed * delta;
+
+  // Recycle district chunks that have passed the camera back to the end.
+  for (const chunk of chunks) {
+    if (world.position.z + chunk.position.z <= CHUNK_RECYCLE_Z) continue;
+
+    chunk.position.z -= RECYCLE_DISTANCE;
+
+    // Swap in a pre-built variant: re-parenting only, nothing is generated.
+    const nextVariant = nextFreeVariant();
+    const oldVariant = chunk.children[0];
+
+    if (nextVariant && nextVariant !== oldVariant) {
+      chunk.remove(oldVariant);
+      chunk.add(nextVariant);
+    }
+  }
+
+  // Background layers drift at their own parallax factors.
+  for (const layer of parallaxLayers) {
+    layer.group.position.z += speed * layer.factor * delta;
+
+    for (const tower of layer.towers) {
+      if (
+        layer.group.position.z + tower.position.z >
+        CAMERA_Z + tower.userData.halfDepth
+      ) {
+        tower.position.z -= PARALLAX_PERIOD;
+      }
+    }
+  }
+
+  score += speed * delta;
+  console.log(`Score: ${score.toFixed(1)}`);
+
+  composer.render();
+
+  // World-space z of the farthest chunk edge (road slab or trailing towers).
+  let farthestEdge = 0;
+  for (const chunk of chunks) {
+    const rearEdge =
+      chunk.position.z + world.position.z - CHUNK_CONTENT_HALF_LENGTH;
+    if (rearEdge < farthestEdge) farthestEdge = rearEdge;
+  }
+
+  statsTimer += delta;
+  if (statsTimer >= 1) {
+    statsTimer = 0;
+    console.log(
+      `farthest chunk edge z: ${farthestEdge.toFixed(1)}`,
+      `draw calls: ${renderer.info.render.calls}`,
+      `geometries: ${renderer.info.memory.geometries}`
+    );
+  }
+}
+
+animate();
