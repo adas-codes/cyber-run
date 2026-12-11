@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { generateTower, mergeCityGroup } from './city.js';
-import { createComposer } from './postprocessing.js';
+import { createComposer, gui } from './postprocessing.js';
 import {
   CITY_SEED,
   DISTRICT_CONTENT_HALF_LENGTH,
@@ -13,7 +13,11 @@ const app = document.querySelector('#app');
 
 // --- Scene -------------------------------------------------------------
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b0d12);
+
+// One colour for the fog, the sky's bottom and the background: a horizon seam
+// is just these three disagreeing.
+const FOG_COLOR = 0x0b0d12;
+scene.background = new THREE.Color(FOG_COLOR);
 
 // Camera sits above and back, aimed at the origin.
 const CAMERA_Z = 12;
@@ -22,7 +26,7 @@ const camera = new THREE.PerspectiveCamera(
   50,
   window.innerWidth / window.innerHeight,
   0.1,
-  1000
+  4000
 );
 camera.position.set(0, 5, CAMERA_Z);
 camera.lookAt(0, 0, 0);
@@ -42,6 +46,66 @@ scene.add(ambientLight);
 const directionalLight = new THREE.DirectionalLight(0xffffff, 2.5);
 directionalLight.position.set(5, 10, 7);
 scene.add(directionalLight);
+
+// --- Horizon -------------------------------------------------------------
+// The city floor is y = 0 (road tops), so the ground sits a hair under it.
+const horizon = { fogDensity: 0.0022, hazeHeight: 0.12 };
+
+scene.fog = new THREE.FogExp2(FOG_COLOR, horizon.fogDensity);
+
+// Ground: one material, fogged, dark enough to read under the towers and far
+// enough to fade entirely into the fog colour at its rim.
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(1500, 64).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0x080a0e })
+);
+ground.position.y = -0.05;
+scene.add(ground);
+
+// Sky dome: a vertical gradient from the fog colour at the horizon, plus a haze
+// band of `hazeHeight` (0–1 of the dome's y) that smears that colour upward.
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(1600, 24, 16),
+  new THREE.ShaderMaterial({
+    uniforms: {
+      bottomColor: { value: new THREE.Color(FOG_COLOR) },
+      topColor: { value: new THREE.Color(0x151d30) },
+      hazeHeight: { value: horizon.hazeHeight },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+
+      void main() {
+        vDir = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 bottomColor;
+      uniform vec3 topColor;
+      uniform float hazeHeight;
+      varying vec3 vDir;
+
+      void main() {
+        float h = normalize(vDir).y;
+        vec3 color = mix(bottomColor, topColor, smoothstep(0.0, 0.7, h));
+        color = mix(color, bottomColor, 1.0 - smoothstep(0.0, max(hazeHeight, 0.001), h));
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+    side: THREE.BackSide,
+    depthWrite: false,
+  })
+);
+scene.add(sky);
+
+const horizonFolder = gui.addFolder('Horizon');
+horizonFolder
+  .add(horizon, 'fogDensity', 0, 0.01, 0.0001)
+  .onChange((value) => (scene.fog.density = value));
+horizonFolder
+  .add(horizon, 'hazeHeight', 0, 1, 0.01)
+  .onChange((value) => (sky.material.uniforms.hazeHeight.value = value));
 
 // --- Player bike ---------------------------------------------------------
 // Primitive-only, so the bike needs no external asset. The camera looks at the
