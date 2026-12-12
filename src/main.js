@@ -19,8 +19,12 @@ const scene = new THREE.Scene();
 const FOG_COLOR = 0x0b0d12;
 scene.background = new THREE.Color(FOG_COLOR);
 
-// Camera sits above and back, aimed at the origin.
-const CAMERA_Z = 12;
+// Bird's-eye camera: high above the road, tilted forward so the city reads as
+// a map. `CAMERA_Z` also sets the line where chunks and parallax towers recycle,
+// so it stays the camera's real z.
+const CAMERA_Z = 55;
+const CAMERA_Y = 130;
+const CAMERA_LOOK_AHEAD = 40;
 
 const camera = new THREE.PerspectiveCamera(
   50,
@@ -28,8 +32,8 @@ const camera = new THREE.PerspectiveCamera(
   0.1,
   4000
 );
-camera.position.set(0, 5, CAMERA_Z);
-camera.lookAt(0, 0, 0);
+camera.position.set(0, CAMERA_Y, CAMERA_Z);
+camera.lookAt(0, 0, -CAMERA_LOOK_AHEAD);
 
 // --- Renderer ----------------------------------------------------------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -38,6 +42,11 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 app.appendChild(renderer.domElement);
 
 const composer = createComposer(renderer, scene, camera);
+
+// The composer runs several passes, and renderer.info resets on every pass, so
+// the stats below would only ever show the last one. Reset once per frame
+// instead and let the passes accumulate.
+renderer.info.autoReset = false;
 
 // --- Lights ------------------------------------------------------------
 const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
@@ -369,6 +378,8 @@ let statsTimer = 0;
 
 function animate() {
   requestAnimationFrame(animate);
+
+  renderer.info.reset();
 
   const delta = clock.getDelta();
 

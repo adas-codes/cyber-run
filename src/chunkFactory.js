@@ -27,6 +27,9 @@ export const NEON_COLORS = [0xfff2e0, 0x2ee6d6, 0x9b7bff];
 
 export const ARCHETYPES = ['slab', 'setback', 'twin', 'spire'];
 
+export const TOWER_SIDES = [4, 6, 8, 12];
+export const TOWER_PROFILES = ['straight', 'tapered', 'stacked'];
+
 // Largest tower footprint half-depth in makeTowerParams (depth max 20).
 const MAX_TOWER_HALF_DEPTH = 10;
 
@@ -47,23 +50,43 @@ export const DISTRICT_CONTENT_HALF_LENGTH =
 export const CHUNK_VARIANT_COUNT = 8;
 
 /**
- * One tower's randomised parameters, all ranges inclusive of the drawn value.
+ * Sides for one tower. A box (4 sides) and a cylinder (>4 sides) should sit
+ * next to each other, so a tower usually switches family from its neighbour.
  */
-export function makeTowerParams(rng) {
+function pickSides(rng, previousSides) {
+  if (previousSides !== undefined && rng() < 0.75) {
+    const opposite = TOWER_SIDES.filter(
+      (sides) => (sides === 4) !== (previousSides === 4)
+    );
+    return opposite[Math.floor(rng() * opposite.length)];
+  }
+  return TOWER_SIDES[Math.floor(rng() * TOWER_SIDES.length)];
+}
+
+/**
+ * One tower's randomised parameters, all ranges inclusive of the drawn value.
+ * `sides` and `profile` are drawn per tower, so one district mixes boxes and
+ * cylinders. `neonColor` comes from the district so the palette still reads as
+ * one design.
+ */
+export function makeTowerParams(rng, style) {
   return {
+    sides: pickSides(rng, style.previousSides),
+    profile: TOWER_PROFILES[Math.floor(rng() * TOWER_PROFILES.length)],
     height: 20 + rng() * 100, // 20–120
     width: 8 + rng() * 12, // 8–20
     depth: 8 + rng() * 12, // 8–20
     setback: rng() < 0.35,
     archetype: ARCHETYPES[Math.floor(rng() * ARCHETYPES.length)],
-    neonColor: NEON_COLORS[Math.floor(rng() * NEON_COLORS.length)],
+    neonColor: style.neonColor,
   };
 }
 
 // Translate an archetype into a group of towers. Everything is made of the
 // same generateTower parts, so the three shared materials still cover the city.
 function buildArchetype(params, rng) {
-  const { height, width, depth, archetype, setback, neonColor } = params;
+  const { height, width, depth, sides, profile, archetype, setback, neonColor } =
+    params;
   const group = new THREE.Group();
 
   if (archetype === 'twin') {
@@ -75,6 +98,8 @@ function buildArchetype(params, rng) {
         height: shaftHeight,
         width: shaftWidth,
         depth,
+        sides,
+        profile,
         neonColor,
       });
       tower.position.x = (index === 0 ? -1 : 1) * shaftWidth * 0.62;
@@ -90,6 +115,8 @@ function buildArchetype(params, rng) {
       height: shaftHeight,
       width: width * 0.5,
       depth: depth * 0.5,
+      sides,
+      profile,
       neonColor,
     });
 
@@ -97,6 +124,8 @@ function buildArchetype(params, rng) {
       height: height - shaftHeight,
       width: width * 0.22,
       depth: depth * 0.22,
+      sides,
+      profile,
       neonColor,
     });
     tip.position.y = shaftHeight;
@@ -121,6 +150,8 @@ function buildArchetype(params, rng) {
       height: tierHeight,
       width: tierWidth,
       depth: tierDepth,
+      sides,
+      profile,
       neonColor,
     });
     tower.position.y = base;
@@ -135,7 +166,8 @@ function buildArchetype(params, rng) {
 }
 
 // One district: a road slab, 2–3 towers and a skybridge, merged to three draws.
-function buildDistrict(rng, roadGeometry) {
+// `neonColor` is shared by the district; sides and profile are per tower.
+function buildDistrict(rng, roadGeometry, neonColor) {
   const district = new THREE.Group();
 
   const road = new THREE.Mesh(roadGeometry, cityMaterials.body);
@@ -144,9 +176,12 @@ function buildDistrict(rng, roadGeometry) {
 
   const towerCount = 2 + (rng() < 0.5 ? 0 : 1);
 
+  let previousSides;
+
   for (let i = 0; i < towerCount; i++) {
     const slot = TOWER_SLOTS[i];
-    const params = makeTowerParams(rng);
+    const params = makeTowerParams(rng, { previousSides, neonColor });
+    previousSides = params.sides;
     const tower = buildArchetype(params, rng);
 
     tower.position.set(
@@ -173,10 +208,18 @@ function buildDistrict(rng, roadGeometry) {
  */
 export function createChunkVariants({ chunkLength = 60, rng = mulberry32(CITY_SEED) } = {}) {
   const roadGeometry = new THREE.BoxGeometry(6, 0.2, chunkLength);
+  // The body's baked floor atlas is a tower-facade texture; a zeroed UV keeps
+  // the road on the atlas' black border.
+  const roadUV = roadGeometry.attributes.uv;
+  for (let i = 0; i < roadUV.count; i++) roadUV.setXY(i, 0, 0);
+
   const variants = [];
 
   for (let i = 0; i < CHUNK_VARIANT_COUNT; i++) {
-    variants.push(buildDistrict(rng, roadGeometry));
+    // Sides and profile vary per tower inside a district; the palette colour
+    // still belongs to the district, so the 8 variants stay distinct.
+    const neonColor = NEON_COLORS[i % NEON_COLORS.length];
+    variants.push(buildDistrict(rng, roadGeometry, neonColor));
   }
 
   return variants;
