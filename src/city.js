@@ -5,27 +5,19 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 // Shared materials — exactly three for every city mesh (towers, bridges, road).
 // ---------------------------------------------------------------------------
 
-// One tile = one floor: a faint window band plus a lit slab edge at its top.
-// Emissive can only add light, so the floor line is the bright edge, not a
-// shadow. The border stays black: parts with zeroed UVs (the road) sample it.
-function makeFloorAtlas() {
+// One atlas tile = one floor of facade, shared by two textures on the same
+// UVs: an albedo that darkens the slab edge, and a glow map that lights the
+// window band between slabs. Emissive can only add light, so the shadow has to
+// live in the albedo. Rows 0–2 stay white (albedo) and black (glow): the road
+// uses zeroed UVs and samples that corner, so it stays unshadowed.
+const ATLAS_WIDTH = 16;
+const ATLAS_HEIGHT = 32;
+
+function makeFloorTexture(draw) {
   const canvas = document.createElement('canvas');
-  canvas.width = 16;
-  canvas.height = 32;
-
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, 16, 32);
-
-  const band = ctx.createLinearGradient(0, 4, 0, 28);
-  band.addColorStop(0, 'rgba(150, 210, 220, 0.06)');
-  band.addColorStop(0.5, 'rgba(205, 235, 245, 0.3)');
-  band.addColorStop(1, 'rgba(150, 210, 220, 0.06)');
-  ctx.fillStyle = band;
-  ctx.fillRect(2, 4, 12, 24);
-
-  ctx.fillStyle = 'rgba(255, 236, 214, 0.8)';
-  ctx.fillRect(0, 2, 16, 2);
+  canvas.width = ATLAS_WIDTH;
+  canvas.height = ATLAS_HEIGHT;
+  draw(canvas.getContext('2d'));
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
@@ -34,13 +26,42 @@ function makeFloorAtlas() {
   return texture;
 }
 
-// Structural body: warm-white glass/metal.
+// Slab shadow at the floor line: a hard dark band plus a short falloff below it.
+const floorAlbedo = makeFloorTexture((ctx) => {
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, ATLAS_WIDTH, ATLAS_HEIGHT);
+
+  ctx.fillStyle = 'rgba(10, 14, 20, 0.9)';
+  ctx.fillRect(0, 3, ATLAS_WIDTH, 3);
+
+  const falloff = ctx.createLinearGradient(0, 6, 0, 13);
+  falloff.addColorStop(0, 'rgba(10, 14, 20, 0.42)');
+  falloff.addColorStop(1, 'rgba(10, 14, 20, 0)');
+  ctx.fillStyle = falloff;
+  ctx.fillRect(0, 6, ATLAS_WIDTH, 7);
+});
+
+// Window glow band, kept clear of the shadow rows so the slab edge stays dark.
+const floorGlow = makeFloorTexture((ctx) => {
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, ATLAS_WIDTH, ATLAS_HEIGHT);
+
+  const band = ctx.createLinearGradient(0, 14, 0, 30);
+  band.addColorStop(0, 'rgba(150, 210, 220, 0.06)');
+  band.addColorStop(0.5, 'rgba(205, 235, 245, 0.26)');
+  band.addColorStop(1, 'rgba(150, 210, 220, 0.06)');
+  ctx.fillStyle = band;
+  ctx.fillRect(2, 14, 12, 16);
+});
+
+// Structural body: warm-white glass/metal with a dark line at every floor.
 const bodyMaterial = new THREE.MeshStandardMaterial({
   color: 0xf4efe4,
   roughness: 0.42,
   metalness: 0.1,
+  map: floorAlbedo,
   emissive: 0xffffff,
-  emissiveMap: makeFloorAtlas(),
+  emissiveMap: floorGlow,
   emissiveIntensity: 0.8,
 });
 
@@ -547,7 +568,7 @@ export function generateSkybridge({ span = 26, height = 14, depth = 4 } = {}) {
   const bodyHeight = 2.2;
   const glow = pick(NEON_PALETTE);
 
-  // Same floor atlas as the towers: one lit row along the deck.
+  // Same floor atlas as the towers: one shaded floor line along the deck.
   const body = new THREE.Mesh(
     bakeBoxUV(beveledBody(span, bodyHeight, depth), 1, bodyHeight),
     bodyMaterial
