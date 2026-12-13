@@ -204,8 +204,8 @@ horizonFolder
 // Floor-level blocks, parks and traffic. Each is one InstancedMesh that reuses
 // an existing city material, so the city still has its three materials.
 // Rows scroll toward the camera and wrap; traffic loops along four lanes.
-const GROUND_ROW_SPACING = 40;
-const GROUND_ROW_COUNT = 14;
+const GROUND_ROW_SPACING = 22;
+const GROUND_ROW_COUNT = 24;
 const GROUND_RECYCLE_Z = CAMERA_Z + GROUND_ROW_SPACING;
 
 // Road and skyway corridor stay empty; only the floor beyond x = ±18 gets
@@ -221,29 +221,36 @@ for (let row = 0; row < GROUND_ROW_COUNT; row++) {
   rowZ.push(-row * GROUND_ROW_SPACING);
 
   for (const side of [-1, 1]) {
-    for (let slot = 0; slot < 6; slot++) {
-      if (contentRng() < 0.22) continue;
+    // One compact city block per side: the buildings touch, the rows line up
+    // and nothing is rotated, so the floor reads as a street wall instead of
+    // scattered boxes.
+    let edge = GROUND_CLEAR_X + 12;
+
+    while (edge < 120) {
+      const width = 8 + contentRng() * 4;
 
       blocks.push({
         row,
-        x: side * (GROUND_CLEAR_X + 12 + slot * 20 + contentRng() * 8),
-        w: 6 + contentRng() * 10,
-        d: 6 + contentRng() * 10,
-        h: 2 + contentRng() * 9,
-        rot: contentRng() * Math.PI,
+        x: side * (edge + width / 2),
+        w: width,
+        d: 10 + contentRng() * 4,
+        h: 2 + contentRng() * 4,
+        rot: 0,
         tint: 0.55 + contentRng() * 0.45,
       });
+
+      edge += width + 1.2;
     }
   }
 
-  for (let patch = 0; patch < 3; patch++) {
+  // Parks sit behind the blocks, in a row of their own.
+  for (let patch = 0; patch < 2; patch++) {
     parks.push({
       row,
-      x: (contentRng() < 0.5 ? -1 : 1) *
-        (GROUND_CLEAR_X + 6 + contentRng() * 110),
-      w: 5 + contentRng() * 9,
-      d: 5 + contentRng() * 9,
-      rot: contentRng() * Math.PI,
+      x: (patch === 0 ? -1 : 1) * (126 + contentRng() * 40),
+      w: 10 + contentRng() * 10,
+      d: 12 + contentRng() * 8,
+      rot: 0,
     });
   }
 }
@@ -532,6 +539,9 @@ function createParallaxLayer({ factor, xBase, xJitter, minHeight, maxHeight }) {
   return { group, factor, towers };
 }
 
+// One layer only: every tower moves with the world, so no tower drifts over
+// the floor rows. Slower layers made the background towers look like they
+// floated above the low-rise blocks.
 const nearBG = createParallaxLayer({
   factor: 1,
   xBase: 24,
@@ -540,23 +550,7 @@ const nearBG = createParallaxLayer({
   maxHeight: 40,
 });
 
-const midBG = createParallaxLayer({
-  factor: 0.5,
-  xBase: 44,
-  xJitter: 6,
-  minHeight: 30,
-  maxHeight: 65,
-});
-
-const farBG = createParallaxLayer({
-  factor: 0.15,
-  xBase: 70,
-  xJitter: 10,
-  minHeight: 45,
-  maxHeight: 95,
-});
-
-const parallaxLayers = [nearBG, midBG, farBG];
+const parallaxLayers = [nearBG];
 
 // --- Warm-up ------------------------------------------------------------
 // Every district and background tower is pre-built, but three uploads a
